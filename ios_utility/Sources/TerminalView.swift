@@ -7,17 +7,20 @@ struct TerminalView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                ScrollViewReader { proxy in
+            ScrollViewReader { proxy in
+                ScrollView {
                     TerminalLinesView(lines: runner.lines)
-                        .onAppear {
-                            proxy.scrollTo(at: .bottom, anchor: .bottom)
-                        }
-                        .onChange(of: runner.lines.count) { _ in
-                            proxy.scrollTo(at: .bottom, anchor: .bottom)
-                        }
+                    Color.clear
+                        .frame(height: 1)
+                        .id("bottom")
                 }
                 .background(Color.black)
+                .onAppear {
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+                .onChange(of: runner.lines.count) { _ in
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
             }
 
             Divider()
@@ -33,6 +36,7 @@ struct TerminalView: View {
                     .foregroundColor(Color.green)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled(true)
+                    .focused($isFocused)
                     .submitLabel(.default)
                     .onSubmit {
                         run()
@@ -92,7 +96,7 @@ private struct TerminalLinesView: View {
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 2) {
-            ForEach(lines, id: \.self) { line in
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
                     .font(.system(.body, design: .monospaced))
                     .foregroundColor(.green)
