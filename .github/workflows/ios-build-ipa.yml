@@ -12,6 +12,7 @@ jobs:
 
       - name: Generate valid Xcode project
         run: |
+          brew install xcodegen
           rm -rf ios_utility/FutureClubTerminal.xcodeproj
           cat << 'EOF' > ios_utility/project.yml
           name: FutureClubTerminal
