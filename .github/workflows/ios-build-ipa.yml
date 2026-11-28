@@ -10,6 +10,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Generate valid Xcode project
+        run: |
+          rm -rf ios_utility/FutureClubTerminal.xcodeproj
+          cat << 'EOF' > ios_utility/project.yml
+          name: FutureClubTerminal
+          options:
+            bundleIdPrefix: com.futureclub
+          targets:
+            FutureClubTerminal:
+              type: application
+              platform: iOS
+              deploymentTarget: "15.0"
+              sources:
+                - path: Sources
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.futureclub.terminal
+                  INFOPLIST_FILE: Info.plist
+                  CODE_SIGN_ENTITLEMENTS: FutureClubTerminal.entitlements
+                  GENERATE_INFOPLIST_FILE: NO
+          EOF
+          cd ios_utility && xcodegen generate
+
       - name: Build Unsigned App
         run: |
           xcodebuild \
