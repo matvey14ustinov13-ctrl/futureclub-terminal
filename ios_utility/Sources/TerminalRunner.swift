@@ -30,8 +30,8 @@ final class TerminalRunner: ObservableObject {
         }
 
         let parts = trimmed.split(separator: " ", maxSplits: 1).map(String.init)
-        let cmd = parts[0]
-        let arg = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        let cmd = parts.first ?? ""
+        let arg = parts.dropFirst().first?.trimmingCharacters(in: .whitespaces) ?? ""
         let fm = FileManager.default
 
         switch cmd {
