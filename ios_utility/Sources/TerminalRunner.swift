@@ -8,7 +8,7 @@ struct ShellOutput {
 
 final class TerminalRunner: ObservableObject {
     @Published var lines: [String] = []
-    @Published var cwd: URL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    @Published var cwd: URL = FileManager.default.homeDirectory
 
     private let hostName = "futureclub"
     private let userName = "futureclub"
@@ -22,116 +22,56 @@ final class TerminalRunner: ObservableObject {
         lines.append(line)
     }
 
-    /// Выполняет базовые команды файловой системы и оболочки в среде iOS.
+    /// Выполняет команду через локальный shell (/bin/sh) с текущей рабочей директорией.
+    /// Возвращает (stdout, stderr, exitCode).
     func execute(_ commandLine: String) async -> ShellOutput {
-        let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-        }
+        let result = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/bin/sh")
+                process.arguments = ["-c", commandLine]
+                process.currentDirectoryURL = self.cwd
 
-        let parts = trimmed.split(separator: " ", maxSplits: 1).map(String.init)
-        let cmd = parts.first ?? ""
-        let arg = parts.dropFirst().first?.trimmingCharacters(in: .whitespaces) ?? ""
-        let fm = FileManager.default
+                let stdoutPipe = Pipe()
+                let stderrPipe = Pipe()
+                process.standardOutput = stdoutPipe
+                process.standardError = stderrPipe
 
-        switch cmd {
-        case "help":
-            return ShellOutput(
-                stdout: "Доступные команды iOS sandbox: pwd, ls, cd, mkdir, touch, cat, rm, echo, whoami, uname, clear",
-                stderr: "",
-                exitCode: 0
-            )
-        case "clear":
-            await MainActor.run { self.lines.removeAll() }
-            return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-        case "pwd":
-            return ShellOutput(stdout: cwd.path, stderr: "", exitCode: 0)
-        case "whoami":
-            return ShellOutput(stdout: userName, stderr: "", exitCode: 0)
-        case "uname":
-            return ShellOutput(stdout: "Darwin iOS (FutureClub Sandbox)", stderr: "", exitCode: 0)
-        case "echo":
-            return ShellOutput(stdout: arg, stderr: "", exitCode: 0)
-        case "ls":
-            let targetURL = arg.isEmpty ? cwd : resolveURL(arg)
-            do {
-                let items = try fm.contentsOfDirectory(atPath: targetURL.path)
-                return ShellOutput(stdout: items.sorted().joined(separator: "\n"), stderr: "", exitCode: 0)
-            } catch {
-                return ShellOutput(stdout: "", stderr: "ls: \(error.localizedDescription)", exitCode: 1)
-            }
-        case "cd":
-            if arg.isEmpty || arg == "~" {
-                await MainActor.run {
-                    self.cwd = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                let group = DispatchGroup()
+                var stdoutData = Data()
+                var stderrData = Data()
+
+                group.enter()
+                stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    if !data.isEmpty { stdoutData.append(data) }
+                    if !handle.hasBytesAvailable { group.leave() }
                 }
-                return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-            }
-            let targetURL = resolveURL(arg)
-            var isDir: ObjCBool = false
-            if fm.fileExists(atPath: targetURL.path, isDirectory: &isDir), isDir.boolValue {
-                return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-            } else {
-                return ShellOutput(stdout: "", stderr: "cd: no such directory: \(arg)", exitCode: 1)
-            }
-        case "mkdir":
-            guard !arg.isEmpty else {
-                return ShellOutput(stdout: "", stderr: "mkdir: missing operand", exitCode: 1)
-            }
-            let targetURL = resolveURL(arg)
-            do {
-                try fm.createDirectory(at: targetURL, withIntermediateDirectories: true)
-                return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-            } catch {
-                return ShellOutput(stdout: "", stderr: "mkdir: \(error.localizedDescription)", exitCode: 1)
-            }
-        case "touch":
-            guard !arg.isEmpty else {
-                return ShellOutput(stdout: "", stderr: "touch: missing file operand", exitCode: 1)
-            }
-            let targetURL = resolveURL(arg)
-            if !fm.fileExists(atPath: targetURL.path) {
-                fm.createFile(atPath: targetURL.path, contents: Data())
-            }
-            return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-        case "cat":
-            guard !arg.isEmpty else {
-                return ShellOutput(stdout: "", stderr: "cat: missing file operand", exitCode: 1)
-            }
-            let targetURL = resolveURL(arg)
-            do {
-                let text = try String(contentsOf: targetURL, encoding: .utf8)
-                return ShellOutput(stdout: text, stderr: "", exitCode: 0)
-            } catch {
-                return ShellOutput(stdout: "", stderr: "cat: \(error.localizedDescription)", exitCode: 1)
-            }
-        case "rm":
-            guard !arg.isEmpty else {
-                return ShellOutput(stdout: "", stderr: "rm: missing operand", exitCode: 1)
-            }
-            let cleanArg = arg.replacingOccurrences(of: "-rf ", with: "").replacingOccurrences(of: "-r ", with: "")
-            let targetURL = resolveURL(cleanArg)
-            do {
-                try fm.removeItem(at: targetURL)
-                return ShellOutput(stdout: "", stderr: "", exitCode: 0)
-            } catch {
-                return ShellOutput(stdout: "", stderr: "rm: \(error.localizedDescription)", exitCode: 1)
-            }
-        default:
-            return ShellOutput(
-                stdout: "",
-                stderr: "\(cmd): command not available in iOS sandbox (type 'help')",
-                exitCode: 127
-            )
-        }
-    }
 
-    private func resolveURL(_ target: String) -> URL {
-        let expanded = NSString(string: target).expandingTildeInPath
-        if expanded.hasPrefix("/") {
-            return URL(fileURLWithPath: expanded).standardized
+                group.enter()
+                stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+                    let data = handle.availableData
+                    if !data.isEmpty { stderrData.append(data) }
+                    if !handle.hasBytesAvailable { group.leave() }
+                }
+
+                DispatchQueue.global().async {
+                    process.run()
+                }
+
+                group.wait()
+                process.waitUntilExit()
+
+                let output = ShellOutput(
+                    stdout: String(data: stdoutData, encoding: .utf8) ?? "",
+                    stderr: String(data: stderrData, encoding: .utf8) ?? "",
+                    exitCode: Int(process.terminationStatus)
+                )
+                continuation.resume(returning: output)
+            }
         }
-        return cwd.appendingPathComponent(expanded).standardized
+
+        return result
     }
 
     /// Разбирает `cd <path>` и обновляет рабочую директорию.
@@ -141,9 +81,16 @@ final class TerminalRunner: ObservableObject {
         let target = String(commandLine.dropFirst(3)).trimmingCharacters(in: .whitespaces)
         if target == "-" || target == "~" || target.isEmpty { return }
 
-        let url = resolveURL(target)
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+        let path: String
+        if target.hasPrefix("/") {
+            path = target
+        } else {
+            path = (cwd.path + "/" + target).replacingOccurrences(of: "//", with: "/")
+        }
+
+        let expanded = NSString(string: path).expandingTilde
+        let url = URL(fileURLWithPath: expanded, isDirectory: true)
+        if FileManager.default.fileExists(atPath: url.path) {
             cwd = url
         }
     }
